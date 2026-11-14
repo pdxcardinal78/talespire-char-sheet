@@ -1961,3 +1961,10 @@ select.pill-add option { background: var(--bg-2); color: var(--fg); }
 .init-roll { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px dashed var(--line); color: var(--fg-dim); font-variant-numeric: tabular-nums; }
 .init-roll.is-placed { border-style: solid; border-color: var(--accent); color: var(--fg); }
 .combatant .sub .warn { color: var(--danger); font-weight: 600; }
+
+/* Vigilant Blessing: a standing reminder, gold while nobody holds it */
+.vigilant-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line, #444); border-radius: 8px; font-size: 13px; }
+.vigilant-bar.is-due { border-color: var(--gold, #c9a227); background: color-mix(in srgb, var(--gold, #c9a227) 12%, transparent); }
+.vigilant-bar .vb-name { font-weight: 600; }
+.vigilant-bar .vb-status { flex: 1 1 auto; opacity: 0.85; }
+.vigilant-bar .vb-pick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }

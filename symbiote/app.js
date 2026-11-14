@@ -70,6 +70,7 @@ const App = (() => {
         onSaveResult,
         onRevoke: onEffectRevoked,
         onAck: onEffectAck,
+        onUsed: onVigilantUsed,
         onVitals: onVitalsFromPlayer,
         onTemp: onTempFromGm,
         onHit: onHitFromGm,
@@ -1510,6 +1511,8 @@ const App = (() => {
       lasts: "r10",
     },
     { name: "Magic Weapon +1", bonus: "+1", targets: ["weapon"], needsWeapon: true, conc: true },
+    // Twilight Domain: advantage on the next initiative roll, used up by it
+    { name: "Vigilant Blessing", bonus: "+0", targets: ["initiative"], once: true, note: "advantage on your next initiative roll" },
   ];
 
   /**
@@ -1595,7 +1598,7 @@ const App = (() => {
       die: effect.die || null,
       damageType: effect.damageType || null,
       // A timer with no roll bonus (Turn Undead's minute) says what it is instead
-      note: effect.note || null,
+      note: effect.note || EFFECT_PRESETS.find((p) => p.name === effect.name)?.note || null,
       // Something it does every turn (Twilight Sanctuary's temp HP); see lib/classfx.js
       recur: effect.recur || null,
       active: true,
@@ -3259,7 +3262,7 @@ const App = (() => {
     card.className = "inbox-card";
     card.innerHTML =
       `<span class="inbox-text"><b>${escapeHtml(incoming.fromName || "Someone")}</b> is granting you ` +
-      `<b>${escapeHtml(incoming.name)}</b> <span class="sub">${escapeHtml(signedBonus(incoming.bonus))} ${escapeHtml(incoming.targets.join(", "))}</span></span>`;
+      `<b>${escapeHtml(incoming.name)}</b> <span class="sub">${escapeHtml(incoming.targets.includes("initiative") ? "advantage on your next initiative roll" : `${signedBonus(incoming.bonus)} ${incoming.targets.join(", ")}`)}</span></span>`;
 
     const accept = document.createElement("button");
     accept.className = "btn btn-small btn-primary";
@@ -3291,6 +3294,14 @@ const App = (() => {
   }
 
   function onEffectAck({ effectId, playerId, accepted }) {
+    const v = state.sheet?.play?.vigilant;
+    if (v && v.fxId === effectId && !accepted) {
+      state.sheet.play.vigilant = null;
+      savePlay();
+      renderVigilant();
+      toast(`${v.name} declined your Vigilant Blessing.`);
+      return;
+    }
     const fx = (state.sheet?.play?.effects || []).find((e) => e.id === effectId);
     const entry = fx?.grantedTo?.find((r) => r.id === playerId);
     if (!entry) return;
@@ -3418,7 +3429,7 @@ const App = (() => {
       pill.className = `pill pill-buff${fx.active ? "" : " is-off"}`;
       pill.textContent = fx.name;
       pill.title = [
-        fx.weapon ? `${fx.weapon}` : (fx.targets || []).length ? `${signedBonus(fx.bonus)} to ${fx.targets.join(", ")}` : fx.note,
+        fx.weapon ? `${fx.weapon}` : (fx.targets || []).length && !fx.targets.includes("initiative") ? `${signedBonus(fx.bonus)} to ${fx.targets.join(", ")}` : fx.note,
         fx.expires ? describeExpiry(fx) : null,
         fx.fromName ? `from ${fx.fromName}` : null,
         fx.active ? null : "suspended",
@@ -3429,13 +3440,14 @@ const App = (() => {
 
   function renderEffects() {
     renderEffectPills();
+    renderVigilant();
     const presets = $("effect-presets");
     presets.replaceChildren();
     for (const preset of EFFECT_PRESETS) {
       const b = document.createElement("button");
       b.className = "btn btn-small btn-ghost";
       b.textContent = `+ ${preset.name}`;
-      b.title = `${signedBonus(preset.bonus)} to ${preset.targets.join(", ")}${preset.once ? " (once)" : ""}${preset.conc ? " · concentration" : ""}`;
+      b.title = preset.note ? cap1(preset.note) : `${signedBonus(preset.bonus)} to ${preset.targets.join(", ")}${preset.once ? " (once)" : ""}${preset.conc ? " · concentration" : ""}`;
       b.onclick = () => (preset.needsWeapon ? openWeaponPicker(preset) : addEffect(preset));
       presets.appendChild(b);
     }
@@ -3451,7 +3463,8 @@ const App = (() => {
       const RECEIPT = { pending: "…", accepted: "✓", declined: "✗", chat: "chat", failed: "!" };
       const receipts = (fx.grantedTo || []).map((r) => `${r.name} ${RECEIPT[r.status] || ""}`).join(", ");
 
-      const timerOnly = !fx.weapon && !(fx.targets || []).length;
+      // A note says it better than a bonus when the effect isn't one (Vigilant Blessing)
+      const timerOnly = !fx.weapon && (!(fx.targets || []).length || (fx.targets || []).includes("initiative"));
       const detail = [
         timerOnly ? fx.note || null : fx.weapon ? fx.weapon : signedBonus(fx.bonus),
         fx.die ? `${fx.die}${fx.damageType ? ` ${fx.damageType}` : ""}` : null,
@@ -4393,11 +4406,151 @@ const App = (() => {
   // post it to chat, and read the queue back to show whose turn it is.
   // -------------------------------------------------------------------------
 
+  // --- Vigilant Blessing ----------------------------------------------------
+  //
+  // Twilight Domain: as an action, one creature you touch (you included) has
+  // advantage on its next initiative roll; it ends after that roll or when you
+  // use the feature again. It's given before a fight, which is exactly when
+  // it's forgotten, so a sheet with the feature keeps a bar saying who has it.
+  // `play.vigilant` is the giver's record: { fxId, id, name, self, chat }.
+
+  const VIGILANT = /^vigilant blessing$/i;
+  const cap1 = (t) => (t ? t.charAt(0).toUpperCase() + t.slice(1) : t);
+
+  function hasVigilant(s = state.sheet) {
+    return Boolean(s) && [...(s.features || []), ...(s.actions || [])].some((f) => VIGILANT.test(String(f?.name || "").trim()));
+  }
+
+  let vigilantPicking = false;
+
+  async function renderVigilant() {
+    const bar = $("vigilant-bar");
+    if (!bar) return;
+    const s = state.sheet;
+    const show = hasVigilant(s);
+    bar.classList.toggle("hidden", !show);
+    if (!show) return;
+    const v = s.play?.vigilant || null;
+    bar.classList.toggle("is-due", !v);
+    bar.replaceChildren();
+    bar.append(Object.assign(document.createElement("span"), { className: "vb-name", textContent: "Vigilant Blessing" }));
+    const status = v
+      ? `on ${v.self ? "you" : v.name}${v.chat ? " (told in chat; clear it when they roll)" : ""}`
+      : "nobody has it. Give it before the fight.";
+    bar.append(Object.assign(document.createElement("span"), { className: "vb-status", textContent: status }));
+    const give = document.createElement("button");
+    give.className = `btn btn-small ${v ? "btn-ghost" : "btn-gold"}`;
+    give.textContent = vigilantPicking ? "Cancel" : v ? "Give to someone else" : "Give";
+    give.title = "An action: advantage on their next initiative roll. Giving it again ends the last one.";
+    give.onclick = () => {
+      vigilantPicking = !vigilantPicking;
+      renderVigilant();
+    };
+    bar.append(give);
+    if (v) {
+      const clear = document.createElement("button");
+      clear.className = "chip-btn";
+      clear.textContent = "×";
+      clear.title = "It's been used or ended";
+      clear.onclick = () => endVigilant(true);
+      bar.append(clear);
+    }
+    if (!vigilantPicking) return;
+    const pick = document.createElement("div");
+    pick.className = "vb-pick";
+    const btn = (label, sub, fn) => {
+      const b = document.createElement("button");
+      b.className = "btn btn-small btn-ghost";
+      b.textContent = label;
+      if (sub) b.title = sub;
+      b.onclick = fn;
+      pick.append(b);
+    };
+    btn("Yourself", null, () => giveVigilant({ self: true }));
+    bar.append(pick);
+    let players = [];
+    try {
+      players = await Party.reachablePlayers();
+    } catch {
+      /* only yourself, then */
+    }
+    for (const p of players.filter((x) => x.id !== state.me?.id)) {
+      btn(p.reachable ? p.name : `${p.name} (chat)`, p.reachable ? "Their panel gets it and their next initiative roll has advantage" : "No panel open: it's said in chat", () =>
+        giveVigilant({ id: p.id, name: p.name, chat: !p.reachable }));
+    }
+  }
+
+  /** The last blessing ends: taken off yourself, or withdrawn from whoever has it. */
+  async function endVigilant(save) {
+    const play = state.sheet?.play;
+    const v = play?.vigilant;
+    if (!v) return;
+    if (v.self) {
+      const fx = play.effects.find((e) => e.id === v.fxId);
+      if (fx) removeEffect(fx);
+    } else if (!v.chat) {
+      await Party.revoke(v.fxId, [v.id]).catch(() => {});
+    }
+    play.vigilant = null;
+    if (save) {
+      savePlay();
+      renderVigilant();
+    }
+  }
+
+  async function giveVigilant(to) {
+    vigilantPicking = false;
+    const play = state.sheet.play;
+    await endVigilant(false);
+    const preset = EFFECT_PRESETS.find((p) => p.name === "Vigilant Blessing");
+    if (to.self) {
+      const fx = addEffect(preset);
+      play.vigilant = { fxId: fx.id, self: true };
+      toast("Vigilant Blessing on you: your next initiative roll has advantage.");
+    } else if (to.chat) {
+      play.vigilant = { fxId: `fx-${Date.now()}`, id: to.id, name: to.name, chat: true };
+      await announce(`gives ${Rolls.bold("Vigilant Blessing")} to ${to.name}: advantage on their next initiative roll`);
+    } else {
+      const fx = { ...preset, id: `fx-${Date.now()}-vb` };
+      try {
+        await Party.grant(fx, [to.id], { ...state.me, creatureId: myQueueId() ?? state.creatureId });
+        play.vigilant = { fxId: fx.id, id: to.id, name: to.name };
+        toast(`Vigilant Blessing sent to ${to.name}.`);
+      } catch (e) {
+        toast(`Could not send: ${e.message}`, true);
+      }
+    }
+    savePlay();
+    renderVigilant();
+  }
+
+  /** Whoever had your blessing rolled initiative with it, or turned it down. */
+  function onVigilantUsed({ effectId, playerId }) {
+    const v = state.sheet?.play?.vigilant;
+    if (!v || v.fxId !== effectId) return;
+    state.sheet.play.vigilant = null;
+    savePlay();
+    renderVigilant();
+    toast(`${v.name || "They"} used your Vigilant Blessing on initiative.`);
+  }
+
   async function rollInitiative(mode) {
     const s = state.sheet;
     state.initRolled = true;
     renderCombatCard();
     if (!state.creatureId) toast("Rolling to chat only. Link your mini (under your name) to put initiative in TaleSpire's turn order.", true);
+    // Vigilant Blessing: advantage on this roll, then it's spent
+    const blessings = activeEffects("initiative");
+    if (blessings.length) {
+      mode = mode === Rolls.MODE.DISADVANTAGE ? Rolls.MODE.NORMAL : Rolls.MODE.ADVANTAGE;
+      for (const fx of blessings) {
+        if (fx.fromId) Party.effectUsed(fx.id, fx.fromId, state.me?.id).catch(() => {});
+        if (state.sheet.play.vigilant?.fxId === fx.id) state.sheet.play.vigilant = null;
+        removeEffect(fx);
+      }
+      toast(`${blessings[0].name}: initiative rolled with ${mode === Rolls.MODE.ADVANTAGE ? "advantage" : "advantage, cancelled by disadvantage"}.`);
+      renderVigilant();
+    }
     await doRoll({
       name: "Initiative",
       roll: `d20${DDB.signed(s.initiative)}`,

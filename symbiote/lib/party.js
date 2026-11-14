@@ -79,6 +79,11 @@ const Party = (() => {
     await broadcast({ t: "revoke", id: effectId, to: toPlayerIds });
   }
 
+  /** A once-only effect someone gave you was just used up (Vigilant Blessing on an initiative roll). */
+  async function effectUsed(effectId, granterPlayerId, playerId) {
+    await broadcast({ t: "used", id: effectId, to: [granterPlayerId], pid: playerId });
+  }
+
   /** Tell the granter what happened, so their panel can show a receipt. */
   async function acknowledge(effectId, granterPlayerId, playerId, accepted) {
     await broadcast({ t: "ack", id: effectId, to: [granterPlayerId], pid: playerId, ok: accepted ? 1 : 0 });
@@ -251,6 +256,8 @@ const Party = (() => {
       });
     } else if (msg.t === "revoke" && handlers.onRevoke) {
       handlers.onRevoke(msg.id);
+    } else if (msg.t === "used" && handlers.onUsed) {
+      handlers.onUsed({ effectId: msg.id, playerId: msg.pid });
     } else if (msg.t === "ack" && handlers.onAck) {
       handlers.onAck({ effectId: msg.id, playerId: msg.pid, accepted: Boolean(msg.ok) });
     } else if (msg.t === "vit" && handlers.onVitals) {
@@ -323,7 +330,7 @@ const Party = (() => {
   }
 
   return {
-    configure, grant, revoke, acknowledge, reportVitals, setTemp, hit, tempGrant, saveSession, saveAck, saveQuery, saveResult, initiative, initiativeAck,
+    configure, grant, revoke, acknowledge, effectUsed, reportVitals, setTemp, hit, tempGrant, saveSession, saveAck, saveQuery, saveResult, initiative, initiativeAck,
     conditionMapping, requestStatusMappings, condition,
     zoneQuery, zoneReply, zoneKeep, zoneKept, zoneRemove,
     receive, reachablePlayers, MAX_MESSAGE,

@@ -436,6 +436,18 @@ and the panel can't know which check you're saving the die for, so it keeps appl
 until you suspend it, remove it, or drop concentration. AC effects change the displayed AC, which shows
 an asterisk and explains itself on hover. A long rest clears every effect.
 
+## Vigilant Blessing
+
+A Twilight Domain cleric's sheet shows a bar under the roll-mode buttons
+saying who holds Vigilant Blessing, gold while nobody does, so it gets given
+before the fight. *Give* offers yourself, every player with a panel open
+(they get the usual Accept prompt) and players without the mod (said in
+chat). Giving it again ends the last one. The holder's next initiative roll is
+made with advantage (cancelled by disadvantage) and spends it; the giver's
+bar hears that it was used and goes back to gold. For a chat-only player,
+clear it with × once they've rolled. It's also under *+ Effect*, for a player
+blessed by a cleric without the mod.
+
 ## Passing effects to other players
 
 A caster can push an effect straight into other people's panels rather than telling
