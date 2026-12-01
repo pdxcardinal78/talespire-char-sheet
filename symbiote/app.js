@@ -4322,7 +4322,15 @@ const App = (() => {
     if (pact) slotLevels.push({ level: pact.level, left: pact.available - (s.play.pactUsed || 0), kind: "pact" });
     return ClassFx.ridersFor(
       { spells: allSpells(s), features: s.features, identity: s.identity },
-      { ...hit, concentration: s.play.concentration?.name || "", sneakUsed: Boolean(mine?.sneak) && Boolean(turnQueue?.items?.length), slotLevels },
+      {
+        ...hit,
+        concentration: s.play.concentration?.name || "",
+        sneakUsed: Boolean(mine?.sneak) && Boolean(turnQueue?.items?.length),
+        // Divine Strike is once on each of *your* turns, so only your turn counts
+        divineUsed: Boolean(mine?.divine) && isMyTurn(),
+        divineType: s.play.divineStrikeType || "radiant",
+        slotLevels,
+      },
       (sp, level) => DDB.upcastRolls(sp, level).damage
     );
   }
@@ -4383,15 +4391,33 @@ const App = (() => {
     chip.disabled = Boolean(r.disabled);
     chip.setAttribute("aria-pressed", r.on ? "true" : "false");
     chip.innerHTML = `${r.on ? "✓" : "+"} ${escapeHtml(r.name)} <b>${escapeHtml(r.dice || "")}</b>` +
-      (r.note ? ` <small>${escapeHtml(r.note)}</small>` : "");
+      // Divine Strike's type has its own menu beside the chip
+      (r.note && !(r.kind === "divine" && !r.disabled) ? ` <small>${escapeHtml(r.note)}</small>` : "");
     chip.title = r.kind === "smite"
       ? `Cast ${r.name} with this hit; the slot is spent when you roll damage`
-      : r.kind === "sneak" ? "Once per turn, with advantage or an ally beside the target" : "";
+      : r.kind === "sneak" ? "Once per turn, with advantage or an ally beside the target"
+        : r.kind === "divine" ? "Once on each of your turns, on a weapon hit" : "";
     chip.onclick = () => {
       r.on = !r.on;
       renderPending();
     };
     wrap.appendChild(chip);
+
+    // Divine Strike's damage type: the 2024 cleric picks radiant or necrotic each time
+    if (r.kind === "divine" && !r.disabled) {
+      const pick = document.createElement("select");
+      pick.className = "rider-level";
+      pick.setAttribute("aria-label", "Divine Strike damage type");
+      for (const t of r.types) pick.appendChild(Object.assign(document.createElement("option"), { value: t, textContent: t }));
+      pick.value = r.note;
+      pick.onchange = () => {
+        r.note = pick.value;
+        state.sheet.play.divineStrikeType = pick.value;
+        savePlay();
+        renderPending();
+      };
+      wrap.appendChild(pick);
+    }
 
     if (r.kind === "smite" && r.levels.length > 1) {
       const pick = document.createElement("select");
@@ -4427,6 +4453,10 @@ const App = (() => {
       if (r.kind === "smite") await castSpell(r.spell, r.level, r.slotKind);
       if (r.kind === "sneak" && turnQueue?.items?.length) {
         ensureMine().sneak = true;
+        savePlay();
+      }
+      if (r.kind === "divine" && isMyTurn()) {
+        ensureMine().divine = true;
         savePlay();
       }
     }

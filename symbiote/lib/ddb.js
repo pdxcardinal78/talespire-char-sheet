@@ -1674,6 +1674,12 @@ function features(data) {
   for (const f of data.feats || []) {
     out.push({ name: f.definition?.name, source: "Feat" });
   }
+  // The choices a feature offers: Blessed Strikes' Divine Strike or Potent
+  // Spellcasting, a Divine Order, a Fighting Style. D&D Beyond keeps the pick
+  // here, not among the class's features.
+  for (const o of data.options?.class || []) {
+    if (o.definition?.name) out.push({ name: o.definition.name, source: "Class option" });
+  }
   for (const t of data.race?.racialTraits || []) {
     out.push({ name: t.definition?.name, source: data.race.fullName });
   }
@@ -1692,7 +1698,7 @@ function features(data) {
  * compares this against the stamp on a stored sheet and re-derives when they
  * differ. Bump it whenever a change alters what normalize() returns.
  */
-const NORMALIZER_VERSION = "0.12.0";
+const NORMALIZER_VERSION = "0.13.0";
 
 function normalize(payload, options = {}) {
   const data = applyEquipment(payload.data || payload, options.equipment);

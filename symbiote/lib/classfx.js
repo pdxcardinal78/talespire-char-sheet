@@ -14,6 +14,9 @@
  *    advantage or an ally beside the target is yours to say.
  *  - Radiant Strikes (2024) / Improved Divine Smite (2014): +1d8 Radiant on
  *    every melee weapon hit, ticked.
+ *  - Divine Strike (a cleric's Blessed Strikes, or a 2014 domain's): +1d8
+ *    (2d8 from cleric 14) on a weapon hit, once on each of your turns, ticked
+ *    until used. Radiant by default; the chip's menu picks necrotic or another.
  *
  * A crit doubles rider dice along with the weapon's, as the rules say.
  */
@@ -91,6 +94,24 @@ const ClassFx = (() => {
           note: ctx.sneakUsed ? "used this turn" : "once per turn",
         });
       }
+    }
+
+    // Divine Strike: chosen under Blessed Strikes (2024) or granted by a 2014 domain.
+    // A Blessed Strikes cleric who picked Potent Spellcasting doesn't get it.
+    const divine = hasFeature(features, /^divine strike$/i)
+      || (hasFeature(features, /^blessed strikes$/i) && !hasFeature(features, /^potent spellcasting$/i));
+    if (ctx.weapon && divine) {
+      const cleric = levelIn(identity, "cleric");
+      out.push({
+        key: "divine",
+        kind: "divine",
+        name: "Divine Strike",
+        dice: cleric >= 14 ? "2d8" : "1d8",
+        on: !ctx.divineUsed,
+        disabled: Boolean(ctx.divineUsed),
+        note: ctx.divineUsed ? "used this turn" : (ctx.divineType || "radiant"),
+        types: ["radiant", "necrotic", "thunder", "fire", "cold", "poison", "psychic", "force"],
+      });
     }
 
     if (weaponMelee && hasFeature(features, ALWAYS_RADIANT)) {
