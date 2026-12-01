@@ -116,6 +116,54 @@ const Bestiary = (() => {
   const uses = () => (ctx?.state ? (ctx.state.uses ||= {}) : {});
   const overrides = () => (ctx?.state ? (ctx.state.overrides ||= {}) : {});
 
+  // Spells the GM added to this monster, by name, kept with its other changes
+  const addedSpells = () => (ctx?.state ? (overrides()["@added"] ||= []) : []);
+
+  /**
+   * The statblock's spellcasting, plus a block for any spells added here. The
+   * added block borrows the first block's DC and attack bonus; a monster with
+   * no spellcasting at all gets none, and the spell's ✎ form sets them.
+   */
+  function castingBlocks(m = current) {
+    const base = m?.spellcasting || [];
+    const list = m === current ? addedSpells() : [];
+    if (!list.length) return base;
+    const first = base[0] || {};
+    return [...base, {
+      name: "Added spells",
+      added: true,
+      ability: first.ability || null,
+      saveDc: first.saveDc ?? null,
+      toHit: first.toHit ?? null,
+      casterLevel: first.casterLevel || null,
+      groups: [{ label: "Added here, at will", spells: list.map((name) => ({ name })) }],
+    }];
+  }
+
+  /** Add a spell to this monster by name; one the SRD doesn't have opens its fill-in form. */
+  async function addSpell(name) {
+    const clean = String(name || "").trim();
+    if (!clean || !ctx?.state) return;
+    const key = Spells.spellKey(clean);
+    const has = castingBlocks().some((b) => b.groups.some((g) => g.spells.some((r) => Spells.spellKey(r.name) === key)));
+    if (has) return deps.onError?.(`${current.name} already has ${clean}.`);
+    addedSpells().push(clean);
+    ctx.onChange?.();
+    await resolveSpells();
+    if (!Spells.lookup(clean)) filling = key;
+    renderSheet();
+  }
+
+  function removeSpell(spell) {
+    const list = addedSpells();
+    const i = list.findIndex((n) => Spells.spellKey(n) === spell.key);
+    if (i === -1) return;
+    list.splice(i, 1);
+    ctx?.onChange?.();
+    resolveAll();
+    renderSheet();
+  }
+
   /** Spent-count key. Slots belong to a level; innate uses to one spell. */
   const useKey = (blockIndex, group, spell) =>
     `${blockIndex}:${group.id}${group.usesEach ? `:${spell.key}` : ""}`;
@@ -130,7 +178,7 @@ const Bestiary = (() => {
   async function resolveSpells() {
     spells = null;
     editing = null;
-    if (!current?.spellcasting?.length) return;
+    if (!castingBlocks().length) return;
 
     try {
       await Spells.loadBundled();
@@ -154,7 +202,7 @@ const Bestiary = (() => {
     const abilityMod = (block) =>
       current.abilities[String(block.ability || "").slice(0, 3).toLowerCase()]?.mod ?? 0;
 
-    spells = current.spellcasting.map((block) =>
+    spells = castingBlocks().map((block) =>
       block.groups.map((group) =>
         group.spells.map((ref) =>
           Spells.monsterSpell(ref, block, {
@@ -387,6 +435,13 @@ const Bestiary = (() => {
       buttons.appendChild(fill);
     }
 
+    if (block.added) {
+      const rm = el("button", "btn btn-small btn-ghost", "Remove");
+      rm.title = "Take this added spell off the monster";
+      rm.onclick = () => removeSpell(spell);
+      buttons.appendChild(rm);
+    }
+
     const edit = el("button", "btn btn-small btn-ghost", "✎");
     edit.title = "Change this spell for this monster";
     edit.onclick = () => {
@@ -424,10 +479,32 @@ const Bestiary = (() => {
     return wrap;
   }
 
-  function spellcastingSection(monster, host) {
-    if (!monster.spellcasting?.length) return;
+  /** A name box (with the SRD and filled-in spells as suggestions) and an Add button. */
+  function addSpellRow(monster, hasSpells) {
+    const row = el("div", "spell-add-row");
+    if (!hasSpells) row.appendChild(el("h3", "bestiary-heading", "Spells"));
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "spell-add-input";
+    input.placeholder = "Add a spell by name";
+    input.setAttribute("list", "spell-names");
+    input.setAttribute("aria-label", `Add a spell to ${monster.name}`);
+    deps.spellNames?.();
+    const add = el("button", "btn btn-small btn-ghost", "Add spell");
+    add.title = "From the bundled SRD, a spell you filled in, or a new one you fill in now";
+    const go = () => addSpell(input.value);
+    add.onclick = go;
+    input.onkeydown = (ev) => { if (ev.key === "Enter") go(); };
+    const line = el("div", "spell-add-line");
+    line.append(input, add);
+    row.appendChild(line);
+    return row;
+  }
 
-    monster.spellcasting.forEach((block, blockIndex) => {
+  function spellcastingSection(monster, host) {
+    const blocks = castingBlocks(monster);
+
+    blocks.forEach((block, blockIndex) => {
       host.appendChild(el("h3", "bestiary-heading", block.name));
 
       const facts = [
@@ -464,6 +541,9 @@ const Bestiary = (() => {
         }
       });
     });
+
+    if (ctx?.state) host.appendChild(addSpellRow(monster, blocks.length));
+    if (!blocks.length) return;
 
     const note = el("p", "hint",
       ctx?.persists

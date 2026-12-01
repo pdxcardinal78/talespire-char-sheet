@@ -255,6 +255,10 @@ const Store = (() => {
 
     sheet.play = {
       hp: { current: sheet.hp.current, temp: sheet.hp.temp || 0 },
+      // At 0 HP: { s, f, stable, dead, unc }; null while you're up
+      deathSaves: sheet.hp.current <= 0
+        ? { s: sheet.deathSaves?.successes || 0, f: sheet.deathSaves?.failures || 0, stable: Boolean(sheet.deathSaves?.stable), dead: (sheet.deathSaves?.failures || 0) >= 3 }
+        : null,
       slotsUsed,
       pactUsed: sheet.spellcasting.pact?.used || 0,
       resourcesUsed,

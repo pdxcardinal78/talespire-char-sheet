@@ -148,7 +148,10 @@ const GM = (() => {
 
     const name = document.createElement("div");
     name.className = "party-name";
-    const marks = [row.flying ? "flying" : null, row.hidden ? "hidden" : null]
+    // A downed player's death saves, as their panel reported them
+    const ds = row.hp != null && row.hp <= 0 ? Vitals.reportedFor(row.id)?.deathSaves : null;
+    const dying = ds ? (ds[2] === 2 ? "DEAD" : ds[2] === 1 ? "stable" : `dying ${ds[0]}✓ ${ds[1]}✗`) : null;
+    const marks = [dying, row.flying ? "flying" : null, row.hidden ? "hidden" : null]
       .filter(Boolean)
       .join(" · ");
     name.innerHTML =

@@ -495,6 +495,20 @@ With advantage that distinction is the difference between right and wrong: Bless
 one d4 added to whichever d20 survives, not a d4 rolled twice and compared along
 with it.
 
+## Adding spells
+
+Under the Spells tab, *Add a spell by name* puts any spell on the sheet: a
+scroll, a feat, a homebrew grant, anything D&D Beyond didn't send. The box
+suggests the bundled 2024 SRD and spells filled in by hand; any other name
+opens the fill-in form (paste the text, check the fields, save). Added spells
+sit under *Added here*, cast with your first spellcasting class's numbers,
+and can be removed again. They're kept on this sheet's play state.
+
+A monster's stat block in Fights has the same box. Added spells go in an
+*Added spells* block at will, with the first spellcasting block's DC and
+attack bonus (use the spell's ✎ to set them on a monster without
+spellcasting). They're kept with the encounter, like other spell changes.
+
 ## Spells a feature grants
 
 D&D Beyond's character export has one specific hole: spells a subclass grants
@@ -1303,6 +1317,26 @@ the bridge); players' minis are written with the bridge, or their panels apply
 it. Chat gets one line for the group, and one *Undo* in Recent events reverses
 all of it. A mini that's neither in the encounter nor a player's, without the
 bridge, is listed for applying by hand.
+
+## Death saving throws
+
+At 0 HP the sheet shows a Dying card with three success and three failure pips
+and *Roll death save*: a plain d20 (Bless still adds), 10 or more a success, 9
+or less a failure, a natural 1 two failures, a natural 20 back up with 1 HP.
+Three successes is Stable (both counts reset, as the rules say); three
+failures is Dead. The card glows on your turn in initiative.
+
+- Damage while down is a failure, two for a crit, including the GM's monster
+  attacks (with or without the bridge). Damage that leaves as much over 0 as
+  your maximum HP, or damage at 0 HP of at least your maximum, kills outright.
+- Any healing clears the count. A natural 20, a long rest or the HP box all do.
+- *Stabilize* covers Spare the Dying or a Medicine check; damage starts the
+  saves again. Click a pip to correct the count; *Reset* clears it.
+- Unconscious goes on at 0 HP and comes off when you're up (if this put it
+  on), so its paired TaleSpire status follows.
+- The GM's Party view shows a downed player's count (dying 1✓ 2✗, stable,
+  DEAD), reported by their panel with their vitals.
+- A D&D Beyond import at 0 HP brings its recorded death saves.
 
 ## Saving throws
 

@@ -97,8 +97,9 @@ const Party = (() => {
 
   /** A player's panel telling the GM its mini's HP, max and temp pool. */
   /** `defenses` is Damage.pack's "r:fire;i:poison", so the GM can apply resistances. */
-  async function reportVitals(creatureId, hp, max, temp, defenses, ac = null) {
-    await broadcast({ t: "vit", c: creatureId, h: hp, m: max, tp: temp, ...(defenses ? { df: defenses } : {}), ...(ac != null ? { a: ac } : {}) });
+  async function reportVitals(creatureId, hp, max, temp, defenses, ac = null, deathSaves = null) {
+    // ds: [successes, failures, 0 dying | 1 stable | 2 dead], only at 0 HP
+    await broadcast({ t: "vit", c: creatureId, h: hp, m: max, tp: temp, ...(defenses ? { df: defenses } : {}), ...(ac != null ? { a: ac } : {}), ...(deathSaves ? { ds: deathSaves } : {}) });
   }
 
   /** The GM telling a player's panel its new temp pool (no Temp HP stat in this campaign). */
@@ -161,8 +162,13 @@ const Party = (() => {
   }
 
   /** The GM telling a player's panel it took damage, when there's no bridge to write the mini. */
-  async function hit(creatureId, amount, source) {
-    await broadcast({ t: "hit", c: creatureId, a: amount, n: String(source || "").slice(0, 60) });
+  /**
+   * A monster's hit. `applied`: the GM's bridge already put it on the board, so
+   * the panel only counts it toward death saves (`down`: they were already at
+   * 0; `kill`: massive damage). `crit` makes a hit while down two failures.
+   */
+  async function hit(creatureId, amount, source, { crit = false, applied = false, down = false, kill = false } = {}) {
+    await broadcast({ t: "hit", c: creatureId, a: amount, n: String(source || "").slice(0, 60), ...(crit ? { cr: 1 } : {}), ...(applied ? { ap: 1 } : {}), ...(down ? { dn: 1 } : {}), ...(kill ? { k: 1 } : {}) });
   }
 
   // --- statuses and conditions ---------------------------------------------
@@ -261,7 +267,7 @@ const Party = (() => {
     } else if (msg.t === "ack" && handlers.onAck) {
       handlers.onAck({ effectId: msg.id, playerId: msg.pid, accepted: Boolean(msg.ok) });
     } else if (msg.t === "vit" && handlers.onVitals) {
-      handlers.onVitals({ creatureId: msg.c, hp: msg.h, max: msg.m, temp: msg.tp, defenses: msg.df ?? null, ac: msg.a ?? null });
+      handlers.onVitals({ creatureId: msg.c, hp: msg.h, max: msg.m, temp: msg.tp, defenses: msg.df ?? null, ac: msg.a ?? null, deathSaves: msg.ds ?? null });
     } else if (msg.t === "tmp" && handlers.onTemp) {
       handlers.onTemp({ creatureId: msg.c, temp: msg.tp });
     } else if (msg.t === "ini" && handlers.onInitiative) {
@@ -282,7 +288,7 @@ const Party = (() => {
     } else if (msg.t === "tg" && handlers.onTempGrant) {
       handlers.onTempGrant({ creatureId: msg.c, temp: msg.tp, source: msg.n });
     } else if (msg.t === "hit" && handlers.onHit) {
-      handlers.onHit({ creatureId: msg.c, amount: msg.a, source: msg.n });
+      handlers.onHit({ creatureId: msg.c, amount: msg.a, source: msg.n, crit: Boolean(msg.cr), applied: Boolean(msg.ap), down: Boolean(msg.dn), kill: Boolean(msg.k) });
     } else if (msg.t === "cm" && handlers.onStatusMapping) {
       handlers.onStatusMapping({ condition: msg.c, emoteId: msg.e || null });
     } else if (msg.t === "sm" && msg.c && handlers.onStatusMapping) {

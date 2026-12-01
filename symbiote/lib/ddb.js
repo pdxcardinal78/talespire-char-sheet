@@ -1739,6 +1739,12 @@ function normalize(payload, options = {}) {
     spellcasting: spellcasting(data, scores, pb, level),
     ...actionsAndResources(data, scores, pb, level),
     features: features(data),
+    // Only meaningful at 0 HP; the panel seeds its own from these on import
+    deathSaves: {
+      successes: data.deathSaves?.successCount || 0,
+      failures: data.deathSaves?.failCount || 0,
+      stable: Boolean(data.deathSaves?.isStabilized),
+    },
     inventory: inventory(data),
     attunementLimit: ATTUNEMENT_LIMIT,
     currencies: data.currencies,

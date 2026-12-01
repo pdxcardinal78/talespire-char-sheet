@@ -1968,3 +1968,23 @@ select.pill-add option { background: var(--bg-2); color: var(--fg); }
 .vigilant-bar .vb-name { font-weight: 600; }
 .vigilant-bar .vb-status { flex: 1 1 auto; opacity: 0.85; }
 .vigilant-bar .vb-pick { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+
+/* Death saving throws at 0 HP */
+.dying-card { margin: 6px 0; padding: 8px 10px; border: 1px solid var(--danger, #c0392b); display: flex; flex-direction: column; gap: 6px; }
+.dying-card.is-turn { box-shadow: 0 0 0 2px var(--gold, #c9a227); }
+.dying-card.is-stable { border-color: var(--line, #555); }
+.dying-card.is-dead { border-color: var(--danger, #c0392b); background: color-mix(in srgb, var(--danger, #c0392b) 14%, transparent); }
+.dying-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dying-title { font-weight: 700; }
+.dying-tally { display: flex; gap: 14px; align-items: center; font-size: 13px; }
+.dying-pips { display: inline-flex; gap: 4px; align-items: center; }
+.dying-pip { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; background: transparent; padding: 0; cursor: pointer; }
+.dying-pip.is-on.ok { background: var(--ok, #3fa86b); border-color: var(--ok, #3fa86b); }
+.dying-pip.is-on.bad { background: var(--danger, #c0392b); border-color: var(--danger, #c0392b); }
+.dying-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.dying-note { font-size: 12px; opacity: 0.8; margin: 0; }
+
+/* Add a spell by name (Spells tab and monster stat blocks) */
+.spell-add-row { margin: 8px 0; }
+.spell-add-line { display: flex; gap: 6px; align-items: center; }
+.spell-add-input { flex: 1 1 auto; min-width: 0; }

@@ -1973,6 +1973,7 @@ const App = (() => {
     if (!inInit) state.initRolled = false;
     const needsRoll = Boolean(state.sheet) && fighting && !state.initRolled;
     $("init-prompt").classList.toggle("hidden", !needsRoll);
+    $("dying-card")?.classList.toggle("is-turn", isMyTurn() && state.sheet?.play?.hp?.current <= 0);
     $("roll-initiative").classList.toggle("needs-roll", needsRoll);
     const hasTarget = $("target-status").classList.contains("has-target");
     const show = Boolean(state.sheet) && (inInit || hasTarget);
@@ -3555,6 +3556,7 @@ const App = (() => {
       .filter(Boolean)
       .join("\n\n");
     renderMaxHpMods(s);
+    renderDying();
   }
 
   function renderMaxHpMods(s) {
@@ -3613,6 +3615,194 @@ const App = (() => {
    * bridge the GM writes them onto the mini; without it, the GM's automated
    * monster attacks still know about temp HP. Debounced: one report per burst.
    */
+  // --- death saving throws ---------------------------------------------------
+  //
+  // At 0 HP a character makes a death save at the start of each turn: a plain
+  // d20 (Bless still adds), 10 or more a success, 9 or less a failure, a 1 two
+  // failures, a 20 back up with 1 HP. Three successes: stable. Three failures:
+  // dead. Damage while down is a failure (two for a crit), and damage that
+  // leaves as much over as your maximum kills outright. Healing ends it all.
+  // `play.deathSaves` holds { s, f, stable, dead, unc } while you're at 0 HP;
+  // `unc` marks Unconscious as put on by this, so getting up takes it off.
+
+  const deathSaveCode = (d) => [d.s || 0, d.f || 0, d.dead ? 2 : d.stable ? 1 : 0];
+
+  function hpChanged(before, after, { damage = 0, crit = false } = {}) {
+    const s = state.sheet;
+    if (!s) return;
+    const play = s.play;
+    const max = effectiveMaxHp(s);
+    if (after > 0) {
+      if (!play.deathSaves || before > 0) return;
+      const was = play.deathSaves;
+      play.deathSaves = null;
+      if (was.unc) {
+        const c = play.conditions.find((x) => x.name === "Unconscious");
+        if (c) removeCondition(c);
+      }
+      if (before <= 0) toast(was.dead ? "Back from the dead, with the HP you were given." : "Back up: death saves cleared.");
+      renderDying();
+      return;
+    }
+    // At 0 HP
+    if (before > 0) {
+      const over = damage - before;
+      // The GM's bridge may already have said "killed outright" before the board caught up
+      play.deathSaves = { s: 0, f: 0, stable: false, dead: Boolean(play.deathSaves?.dead), unc: false };
+      if (damage > 0 && over >= max) killedOutright(over, true);
+      else if (!play.deathSaves.dead) announce(`is down: ${Rolls.bold("dying")}`).catch(() => {});
+      if (!play.conditions.some((x) => x.name === "Unconscious")) {
+        play.deathSaves.unc = true;
+        addCondition("Unconscious");
+      }
+    } else if (damage > 0) {
+      damageWhileDown(damage, crit);
+    }
+    renderDying();
+  }
+
+  /** Damage at 0 HP: a failure, two for a crit, death if it's as much as your maximum. */
+  function damageWhileDown(damage, crit) {
+    const play = state.sheet.play;
+    const d = (play.deathSaves ||= { s: 0, f: 0, stable: false, dead: false, unc: false });
+    if (d.dead) return;
+    if (damage >= effectiveMaxHp(state.sheet)) return killedOutright(damage);
+    d.stable = false;
+    d.f = Math.min(3, d.f + (crit ? 2 : 1));
+    if (d.f >= 3) d.dead = true;
+    announce(`takes damage while down: ${crit ? "two death save failures" : "a death save failure"}${d.dead ? `, ${Rolls.bold("dies")}` : ` (${d.s} ✓, ${d.f} ✗)`}`).catch(() => {});
+  }
+
+  /** Massive damage: what's left over after 0 is at least your maximum HP. */
+  function killedOutright(over, dropping = false) {
+    const play = state.sheet.play;
+    const d = (play.deathSaves ||= { s: 0, f: 0, stable: false, dead: false, unc: false });
+    if (d.dead) return;
+    d.dead = true;
+    announce(`${dropping ? `drops to 0 with ${over} damage to spare` : `takes ${over} at 0 HP`}: ${Rolls.bold("killed outright")} (massive damage)`).catch(() => {});
+  }
+
+  function recordDeathSave(total, natural) {
+    const play = state.sheet?.play;
+    if (!play || play.hp.current > 0) return;
+    const d = (play.deathSaves ||= { s: 0, f: 0, stable: false, dead: false, unc: false });
+    if (d.dead || d.stable) return;
+    if (natural === 20) {
+      announce(`rolls a natural 20 on a death save and is ${Rolls.bold("back up with 1 HP")}`).catch(() => {});
+      setHp(1);
+      return;
+    }
+    let line;
+    if (natural === 1) {
+      d.f = Math.min(3, d.f + 2);
+      line = "natural 1: two failures";
+    } else if (total >= 10) {
+      d.s = Math.min(3, d.s + 1);
+      line = `${total}: success`;
+    } else {
+      d.f = Math.min(3, d.f + 1);
+      line = `${total}: failure`;
+    }
+    if (d.f >= 3) d.dead = true;
+    else if (d.s >= 3) Object.assign(d, { stable: true, s: 0, f: 0 });
+    const end = d.dead ? `, ${Rolls.bold("dies")}` : d.stable ? `, ${Rolls.bold("stable")}` : ` (${d.s} ✓, ${d.f} ✗)`;
+    announce(`death save ${line}${end}`).catch(() => {});
+    savePlay();
+    reportVitals();
+    renderDying();
+  }
+
+  async function rollDeathSave(mode) {
+    await doRoll({ name: "Death save", roll: "d20", kind: "save", deathSave: true, mode });
+  }
+
+  function renderDying() {
+    const card = $("dying-card");
+    const s = state.sheet;
+    if (!card) return;
+    const down = Boolean(s) && s.play.hp.current <= 0;
+    card.classList.toggle("hidden", !down);
+    if (!down) return;
+    const d = (s.play.deathSaves ||= { s: 0, f: 0, stable: false, dead: false, unc: false });
+    card.classList.toggle("is-stable", d.stable && !d.dead);
+    card.classList.toggle("is-dead", d.dead);
+    card.classList.toggle("is-turn", isMyTurn() && !d.stable && !d.dead);
+    card.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "dying-head";
+    const title = document.createElement("span");
+    title.className = "dying-title";
+    title.textContent = d.dead ? "Dead" : d.stable ? "Stable at 0 HP" : "Dying";
+    head.append(title);
+    const tally = document.createElement("div");
+    tally.className = "dying-tally";
+    // Click a pip to correct the count (a crit you forgot, a save rolled by hand)
+    const pipRow = (label, key, cls) => {
+      const wrap = document.createElement("span");
+      wrap.className = "dying-pips";
+      wrap.append(document.createTextNode(`${label} `));
+      for (let i = 1; i <= 3; i += 1) {
+        const b = document.createElement("button");
+        b.className = `dying-pip ${cls}${d[key] >= i ? " is-on" : ""}`;
+        b.title = `${label} ${i}`;
+        b.setAttribute("aria-label", `${label} ${i}${d[key] >= i ? ", marked" : ""}`);
+        b.onclick = () => {
+          d[key] = d[key] >= i ? i - 1 : i;
+          d.dead = d.f >= 3;
+          // Stable resets both counts, as the rules say
+          if (!d.dead && d.s >= 3) Object.assign(d, { stable: true, s: 0, f: 0 });
+          savePlay();
+          reportVitals();
+          renderDying();
+        };
+        wrap.append(b);
+      }
+      return wrap;
+    };
+    tally.append(pipRow("Successes", "s", "ok"), pipRow("Failures", "f", "bad"));
+    head.append(tally);
+    card.append(head);
+
+    const actions = document.createElement("div");
+    actions.className = "dying-actions";
+    const btn = (label, cls, fn, title) => {
+      const b = document.createElement("button");
+      b.className = `btn btn-small ${cls}`;
+      b.textContent = label;
+      if (title) b.title = title;
+      b.onclick = fn;
+      actions.append(b);
+      return b;
+    };
+    if (!d.dead && !d.stable) {
+      btn("Roll death save", "btn-gold", (ev) => rollDeathSave(modeFromEvent(ev)), "d20 at the start of your turn: 10+ succeeds, a 1 is two failures, a 20 gets you up with 1 HP");
+      btn("Stabilize", "btn-ghost", () => {
+        Object.assign(d, { stable: true, s: 0, f: 0 });
+        savePlay();
+        reportVitals();
+        renderDying();
+        announce(`is ${Rolls.bold("stable")} at 0 HP`).catch(() => {});
+      }, "Spare the Dying, a DC 10 Medicine check, or a healer's kit");
+    }
+    btn("Reset", "btn-ghost", () => {
+      Object.assign(d, { s: 0, f: 0, stable: false, dead: false });
+      savePlay();
+      reportVitals();
+      renderDying();
+    }, "Clear the count");
+    card.append(actions);
+
+    const note = document.createElement("p");
+    note.className = "dying-note";
+    note.textContent = d.dead
+      ? "Three failures. Healing won't help now; it takes magic like Revivify. Healing still brings the sheet back up."
+      : d.stable
+        ? "No more death saves. You wake with 1 HP after 1d4 hours, or sooner with healing. Damage starts the saves again."
+        : "Damage while down is a failure (a crit is two). Any healing gets you up.";
+    card.append(note);
+  }
+
   let vitalsTimer = null;
   let vitalsSent = null;
   function reportVitals() {
@@ -3625,7 +3815,8 @@ const App = (() => {
       // AC too (with Shield, Shield of Faith and the like), so the GM's monster
       // attacks can call hit or miss when the mini has no AC stat
       const ac = Number.isFinite(s.ac?.value) ? s.ac.value + acBonus() : null;
-      const args = [creatureId, s.play.hp.current, effectiveMaxHp(s), s.play.hp.temp || 0, Damage.pack(Damage.defensesOf(s.defenses)), ac];
+      const ds = s.play.hp.current <= 0 && s.play.deathSaves ? deathSaveCode(s.play.deathSaves) : null;
+      const args = [creatureId, s.play.hp.current, effectiveMaxHp(s), s.play.hp.temp || 0, Damage.pack(Damage.defensesOf(s.defenses)), ac, ds];
       const sig = JSON.stringify(args);
       if (sig === vitalsSent) return;
       vitalsSent = sig;
@@ -3704,7 +3895,10 @@ const App = (() => {
     // Hit points: only once the board has moved, never on the first look
     if (before && hasHp) {
       if (seen.hp !== before.hp && seen.hp !== play.hp.current) {
+        const was = play.hp.current;
         play.hp.current = Math.max(0, Math.min(effectiveMaxHp(s), seen.hp));
+        // Damage on the board while you're down still counts against you
+        hpChanged(was, play.hp.current, { damage: Math.max(0, (before.hp ?? was) - seen.hp) });
         notes.push(`HP ${play.hp.current}/${effectiveMaxHp(s)}`);
       }
       if (tempStat && seen.temp !== before.temp && seen.temp !== play.hp.temp) {
@@ -3745,12 +3939,21 @@ const App = (() => {
   }
 
   /** The GM's monster hit this character and there's no bridge: apply it here. */
-  function onHitFromGm({ creatureId, amount, source }) {
+  function onHitFromGm({ creatureId, amount, source, crit = false, applied = false, down = false, kill = false }) {
     if (!state.sheet || creatureId !== state.creatureId) return;
     const n = Math.max(0, Math.round(Number(amount) || 0));
     if (!n) return;
+    // Already on the board through the GM's bridge: only the death saves are ours
+    if (applied) {
+      if (kill) killedOutright(n);
+      else if (down) damageWhileDown(n, crit);
+      savePlay();
+      reportVitals();
+      renderDying();
+      return;
+    }
     const tempBefore = state.sheet.play.hp.temp || 0;
-    applyHp(-n);
+    applyHp(-n, { crit });
     const absorbed = Math.min(tempBefore, n);
     toast(`${source || "The GM"} hits you for ${n}${absorbed ? ` (${absorbed} from temp HP)` : ""}.`);
   }
@@ -3862,11 +4065,11 @@ const App = (() => {
   }
 
   /** A player's panel reported its vitals; as GM, keep the mini in step. */
-  async function onVitalsFromPlayer({ creatureId, hp, max, temp, defenses, ac = null }) {
+  async function onVitalsFromPlayer({ creatureId, hp, max, temp, defenses, ac = null, deathSaves = null }) {
     if (!state.isGM || !creatureId) return;
     const before = Vitals.reportedFor(creatureId);
     Vitals.report(creatureId, {
-      hp, max, temp,
+      hp, max, temp, deathSaves,
       defenses: defenses != null ? Damage.unpack(defenses) : before?.defenses || null,
       ac: ac ?? before?.ac ?? null,
     });
@@ -3914,15 +4117,18 @@ const App = (() => {
   /** "=20": set current HP outright, leaving temp HP alone. */
   function setHp(n) {
     const play = state.sheet.play;
+    const before = play.hp.current;
     play.hp.current = Math.max(0, Math.min(effectiveMaxHp(state.sheet), n));
+    hpChanged(before, play.hp.current, { damage: Math.max(0, before - play.hp.current) });
     renderHp(state.sheet);
     savePlay();
     reportVitals();
   }
 
   /** Damage eats temporary hit points first, then real ones. */
-  function applyHp(delta) {
+  function applyHp(delta, { crit = false } = {}) {
     const play = state.sheet.play;
+    const before = play.hp.current;
 
     if (delta < 0 && play.hp.temp > 0) {
       const absorbed = Math.min(play.hp.temp, -delta);
@@ -3931,6 +4137,7 @@ const App = (() => {
     }
 
     play.hp.current = Math.max(0, Math.min(effectiveMaxHp(state.sheet), play.hp.current + delta));
+    hpChanged(before, play.hp.current, { damage: delta < 0 ? -delta : 0, crit });
     renderHp(state.sheet);
     savePlay();
     reportVitals();
@@ -4020,8 +4227,10 @@ const App = (() => {
 
     // Every maximum HP change here (Aid, Life Drain) ends on a long rest
     s.play.maxHpMods = [];
+    const hpBefore = s.play.hp.current;
     s.play.hp.current = s.hp.max;
     s.play.hp.temp = 0;
+    hpChanged(hpBefore, s.play.hp.current);
     reportVitals();
     for (const slot of s.spellcasting.slots) s.play.slotsUsed[slot.level] = 0;
     s.play.pactUsed = 0;
@@ -5245,8 +5454,17 @@ const App = (() => {
    * all the character payload contains. The details come from the bundled 2024
    * SRD. Resolved once per sheet and cached, so the Spells tab stays synchronous.
    */
+  /**
+   * Spells resolved from the bundled SRD (or filled in by hand) rather than
+   * D&D Beyond's export: the ones a subclass grants, and any added here.
+   */
+  const extraSpellsWanted = (s) => [
+    ...(s.spellcasting?.granted || []),
+    ...(s.play?.addedSpells || []).map((a) => ({ name: a.name, className: a.className, source: "Added here", added: true })),
+  ];
+
   async function fillGrantedSpells(s) {
-    const wanted = s.spellcasting?.granted || [];
+    const wanted = extraSpellsWanted(s);
     if (!wanted.length || state.granted) return;
 
     const filled = [];
@@ -5281,7 +5499,7 @@ const App = (() => {
     const box = $("spells");
     box.replaceChildren();
 
-    if ((s.spellcasting?.granted || []).length && !state.granted) fillGrantedSpells(s);
+    if (extraSpellsWanted(s).length && !state.granted) fillGrantedSpells(s);
 
     const many = s.spellcasting.blocks.length > 1;
     for (const block of s.spellcasting.blocks) {
@@ -5308,6 +5526,83 @@ const App = (() => {
     }
 
     renderGrantedSpells(s, box);
+    if (s.spellcasting.blocks.length) box.appendChild(addSpellRow(s));
+  }
+
+  /**
+   * Add a spell to this character by name: a scroll, a feat, a homebrew grant,
+   * anything D&D Beyond didn't send. The bundled SRD and spells filled in by
+   * hand come up as suggestions; any other name opens the fill-in form.
+   */
+  function addSpellRow(s) {
+    const row = document.createElement("div");
+    row.className = "spell-add-row";
+    const line = document.createElement("div");
+    line.className = "spell-add-line";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "spell-add-input";
+    input.placeholder = "Add a spell by name";
+    input.setAttribute("list", "spell-names");
+    input.setAttribute("aria-label", "Add a spell by name");
+    ensureSpellNames();
+    const add = document.createElement("button");
+    add.className = "btn btn-small btn-ghost";
+    add.textContent = "Add spell";
+    add.title = "From the bundled SRD, a spell you filled in, or a new one you fill in now";
+    const go = () => addCharacterSpell(s, input.value);
+    add.onclick = go;
+    input.onkeydown = (ev) => { if (ev.key === "Enter") go(); };
+    line.append(input, add);
+    row.append(line);
+    return row;
+  }
+
+  async function addCharacterSpell(s, name) {
+    const clean = titleCase(String(name || "").trim().toLowerCase());
+    if (!clean) return;
+    const key = Spells.spellKey(clean);
+    if (allSpells(s).some((sp) => Spells.spellKey(sp.name) === key) || (s.play.addedSpells || []).some((a) => Spells.spellKey(a.name) === key)) {
+      return toast(`${clean} is already on your sheet.`, true);
+    }
+    const block = s.spellcasting.blocks.find((b) => b.ability) || s.spellcasting.blocks[0];
+    (s.play.addedSpells ||= []).push({ name: clean, className: block?.className || null });
+    savePlay();
+    await Spells.loadBundled().catch(() => {});
+    state.granted = null;
+    if (!Spells.lookup(clean)) state.fillingSpell = key;
+    renderSpells(s);
+    toast(Spells.lookup(clean) ? `${clean} added.` : `${clean} isn't in the bundled SRD: fill in its details below.`);
+  }
+
+  function removeCharacterSpell(s, name) {
+    const key = Spells.spellKey(name);
+    s.play.addedSpells = (s.play.addedSpells || []).filter((a) => Spells.spellKey(a.name) !== key);
+    savePlay();
+    state.granted = null;
+    renderSpells(s);
+    toast(`${titleCase(name)} removed.`);
+  }
+
+  /** The suggestions every "Add a spell" box shares: the SRD plus spells filled in by hand. */
+  let spellNamesFilled = false;
+  async function ensureSpellNames() {
+    let list = document.getElementById("spell-names");
+    if (!list) {
+      list = document.createElement("datalist");
+      list.id = "spell-names";
+      document.body.appendChild(list);
+    }
+    if (spellNamesFilled) return;
+    spellNamesFilled = true;
+    try {
+      const bundle = await Spells.loadBundled();
+      const custom = Object.values(Store.customSpells?.() || {}).map((r) => r?.name).filter(Boolean);
+      const names = [...new Set([...bundle.spells.map((x) => x.name), ...custom].map((n) => titleCase(String(n).toLowerCase())))].sort();
+      list.replaceChildren(...names.map((n) => Object.assign(document.createElement("option"), { value: n })));
+    } catch {
+      spellNamesFilled = false;
+    }
   }
 
   /**
@@ -5331,10 +5626,12 @@ const App = (() => {
       const block =
         s.spellcasting.blocks.find((b) => b.className === entries[0].className) || s.spellcasting.blocks[0];
 
-      const head = sectionTitle(`${source} · always prepared`);
-      head.title =
-        "D&D Beyond names these in your subclass but doesn't include them in its export, " +
-        "so the details come from the bundled 2024 SRD.";
+      const added = entries[0].added;
+      const head = sectionTitle(added ? "Added here" : `${source} · always prepared`);
+      head.title = added
+        ? "Spells you added on this panel. Details come from the bundled 2024 SRD, or from what you filled in."
+        : "D&D Beyond names these in your subclass but doesn't include them in its export, " +
+          "so the details come from the bundled 2024 SRD.";
       box.appendChild(head);
       const list = document.createElement("div");
       list.className = "card spell-list";
@@ -5351,7 +5648,7 @@ const App = (() => {
           miss.className = "spell-missing";
           miss.appendChild(Object.assign(document.createElement("span"), {
             className: "hint",
-            textContent: `${title}: granted at level ${g.atLevel}, not in the bundled SRD.`,
+            textContent: g.added ? `${title}: not in the bundled SRD.` : `${title}: granted at level ${g.atLevel}, not in the bundled SRD.`,
           }));
           const fill = document.createElement("button");
           fill.className = "btn btn-small btn-primary";
@@ -5362,10 +5659,12 @@ const App = (() => {
             renderSpells(s);
           };
           miss.appendChild(fill);
+          if (g.added) miss.appendChild(removeAddedButton(s, g.name));
           list.appendChild(miss);
           continue;
         }
         list.appendChild(spellCard(g.spell, block));
+        if (g.added) list.appendChild(removeAddedButton(s, g.name));
         if (g.spell.custom) {
           const edit = document.createElement("button");
           edit.className = "link-btn spell-custom-edit";
@@ -5378,6 +5677,14 @@ const App = (() => {
         }
       }
     }
+  }
+
+  function removeAddedButton(s, name) {
+    const b = document.createElement("button");
+    b.className = "link-btn spell-custom-edit";
+    b.textContent = `Remove ${titleCase(name)} from this sheet`;
+    b.onclick = () => removeCharacterSpell(s, name);
+    return b;
   }
 
   /**
@@ -5408,6 +5715,7 @@ const App = (() => {
   /** Keep (or forget, with rec null) a filled-in spell, and redraw whatever shows it. */
   async function saveCustomSpell(rec, name = rec?.name) {
     await Store.setCustomSpell(Spells.spellKey(name), rec);
+    spellNamesFilled = false;
     state.fillingSpell = null;
     state.granted = null; // re-resolve the granted spells against it
     if (state.sheet) renderSpells(state.sheet);
@@ -6201,6 +6509,7 @@ const App = (() => {
           ...(spec.kind === "temp" ? { tempFor: spec.tempFor || null, tempName: spec.tempName || null, source: spec.source || null } : {}),
           ...(spec.saveFor ? { saveFor: spec.saveFor } : {}),
           ...(spec.initiativeFor ? { initiativeFor: spec.initiativeFor } : {}),
+          ...(spec.deathSave ? { deathSave: true } : {}),
           ...(spec.saveSession ? { saveSession: spec.saveSession } : {}),
         },
       });
@@ -6238,6 +6547,8 @@ const App = (() => {
     } else if (ctx.kind === "attack" && target) {
       line += ` ${Rolls.dim(`vs ${escapeText(target.name)}`)}`;
     }
+
+    if (ctx.deathSave && summary.total != null) recordDeathSave(summary.total, summary.natural);
 
     // Healing from a hit die is applied straight away — nobody adjudicates a rest.
     if (ctx.kind === "hitdie" && summary.damage != null) {
@@ -6438,6 +6749,11 @@ const App = (() => {
       const next = Vitals.takeDamage({ hp: v.hp, temp: v.temp ?? 0 }, amount);
       const ok = await writeVitals(v, { hp: next.hp, temp: next.temp }, who);
       if (!ok) return;
+      // A player's death saves live on their panel: tell it what the board can't show
+      const real = amount - next.absorbed;
+      const down = v.hp <= 0 && real > 0;
+      const kill = real > 0 && v.max > 0 && (down ? real >= v.max : next.hp === 0 && real - v.hp >= v.max);
+      if (down || kill) await Party.hit(target.id, amount, source, { crit, applied: true, down, kill }).catch(() => {});
       const notes = [
         next.absorbed ? `${next.absorbed} from temp HP` : null,
         v.temp == null ? "temp HP unknown" : null,
@@ -6448,7 +6764,7 @@ const App = (() => {
     }
 
     // No bridge: the player's own panel applies it (temp first) if it's open
-    await Party.hit(target.id, amount, source).catch(() => {});
+    await Party.hit(target.id, amount, source, { crit }).catch(() => {});
     await postChat(Rolls.bold(`${what}.`), speakerId);
     toast(`${what}. Sent to their panel to apply; if it's closed, they'll need to apply it by hand.`);
   }
@@ -7000,6 +7316,7 @@ const App = (() => {
         onDelete: async () => { await saveCustomSpell(null, name); done(); },
       }),
       onPreview: () => Encounters.expand("preview"),
+      spellNames: () => ensureSpellNames(),
       scratchContext: scratchSpellContext,
       onError: (m) => toast(m, true),
     });
