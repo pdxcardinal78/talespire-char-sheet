@@ -569,6 +569,7 @@ const App = (() => {
       toast(e.message, true);
     }
     renderEncounters();
+    syncMonsterBloodied();
   }
 
   async function createEncounter() {
@@ -600,6 +601,35 @@ const App = (() => {
     const backfilled = await Encounters.readBoard();
     if (backfilled) await saveCurrentEncounter();
     else Encounters.render();
+    syncMonsterBloodied();
+  }
+
+  /**
+   * The GM's bridge keeps Bloodied on linked monsters' minis: on at half their
+   * hit points or less, off when healed or dropped. Only when Bloodied is
+   * paired with a TaleSpire status; remembered per mini so each change is
+   * written once.
+   */
+  const bloodiedOn = new Map();
+  function syncMonsterBloodied() {
+    const emoteId = Statuses.emoteFor("Bloodied");
+    if (!emoteId || !Bridge.canWrite()) return;
+    for (const c of Encounters.current?.combatants || []) {
+      if (!c.creatureId) continue;
+      const hp = Encounters.hpFor(c);
+      if (!(hp?.max > 0) || hp.value == null) continue;
+      const want = hp.value > 0 && hp.value <= hp.max / 2;
+      // A mini first seen unhurt is left alone, so a status the GM put on by hand stays
+      if (!bloodiedOn.has(c.creatureId) && !want) {
+        bloodiedOn.set(c.creatureId, false);
+        continue;
+      }
+      if (bloodiedOn.get(c.creatureId) === want) continue;
+      bloodiedOn.set(c.creatureId, want);
+      Bridge.setEmote(c.creatureId, emoteId, want).then((r) => {
+        if (!r.ok) bloodiedOn.delete(c.creatureId);
+      });
+    }
   }
 
   /**
@@ -3557,6 +3587,7 @@ const App = (() => {
       .join("\n\n");
     renderMaxHpMods(s);
     renderDying();
+    syncBloodied();
   }
 
   function renderMaxHpMods(s) {
@@ -3627,11 +3658,31 @@ const App = (() => {
 
   const deathSaveCode = (d) => [d.s || 0, d.f || 0, d.dead ? 2 : d.stable ? 1 : 0];
 
+  /**
+   * Bloodied follows hit points: on at half or less (and above 0), off
+   * otherwise. Quiet, since it changes with every hit; the mini shows it
+   * through whatever TaleSpire status Bloodied is paired with.
+   */
+  function syncBloodied() {
+    const s = state.sheet;
+    if (!s) return;
+    const play = s.play;
+    const max = effectiveMaxHp(s);
+    const want = max > 0 && play.hp.current > 0 && play.hp.current <= max / 2;
+    const has = play.conditions.some((c) => c.name === "Bloodied");
+    if (want === has) return;
+    if (want) play.conditions.push({ name: "Bloodied", level: null });
+    else play.conditions = play.conditions.filter((c) => c.name !== "Bloodied");
+    pushConditionToBoard("Bloodied", want);
+    renderConditions();
+  }
+
   function hpChanged(before, after, { damage = 0, crit = false } = {}) {
     const s = state.sheet;
     if (!s) return;
     const play = s.play;
     const max = effectiveMaxHp(s);
+    syncBloodied();
     if (after > 0) {
       if (!play.deathSaves || before > 0) return;
       const was = play.deathSaves;
@@ -3655,6 +3706,8 @@ const App = (() => {
         play.deathSaves.unc = true;
         addCondition("Unconscious");
       }
+      // Falling unconscious drops you prone, and you stay prone when you wake
+      if (!play.conditions.some((x) => x.name === "Prone")) addCondition("Prone");
     } else if (damage > 0) {
       damageWhileDown(damage, crit);
     }

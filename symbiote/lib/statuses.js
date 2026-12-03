@@ -23,6 +23,9 @@ const Statuses = (() => {
     "Blinded", "Charmed", "Deafened", "Exhaustion", "Frightened", "Grappled",
     "Incapacitated", "Invisible", "Paralyzed", "Petrified", "Poisoned", "Prone",
     "Restrained", "Stunned", "Unconscious", "Concentrating", "Dodging", "Hidden",
+    // Not a condition, but the 2024 rules name it and tables like to see it:
+    // at half hit points or less. The panel puts it on and takes it off itself.
+    "Bloodied",
   ];
 
   // emoteId -> Set of mini names it has been seen on, this session

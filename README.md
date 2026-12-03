@@ -1318,6 +1318,18 @@ it. Chat gets one line for the group, and one *Undo* in Recent events reverses
 all of it. A mini that's neither in the encounter nor a player's, without the
 bridge, is listed for applying by hand.
 
+## Bloodied
+
+Bloodied isn't a condition, but the 2024 rules name it: half your hit points
+or less. It's in the status pairing list; pair it with a TaleSpire status
+(Bleeding, say) and the panel keeps it on the mini by itself.
+
+- A player's panel puts Bloodied on at half HP or less and takes it off when
+  healed above half or dropped to 0.
+- The GM's bridge does the same for linked monsters in the open encounter as
+  their HP changes. A monster first seen unhurt is left alone, so a status the
+  GM placed by hand isn't cleared.
+
 ## Death saving throws
 
 At 0 HP the sheet shows a Dying card with three success and three failure pips
@@ -1333,7 +1345,8 @@ failures is Dead. The card glows on your turn in initiative.
 - *Stabilize* covers Spare the Dying or a Medicine check; damage starts the
   saves again. Click a pip to correct the count; *Reset* clears it.
 - Unconscious goes on at 0 HP and comes off when you're up (if this put it
-  on), so its paired TaleSpire status follows.
+  on), so its paired TaleSpire status follows. Prone goes on with it and
+  stays when you wake, as the rules have it: standing up costs movement.
 - The GM's Party view shows a downed player's count (dying 1✓ 2✗, stable,
   DEAD), reported by their panel with their vitals.
 - A D&D Beyond import at 0 HP brings its recorded death saves.
