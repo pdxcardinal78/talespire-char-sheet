@@ -59,14 +59,28 @@ dotnet "$CSC" -nologo -nostdlib -noconfig -target:library -optimize+ -langversio
 
 echo "Built $OUT/SpirekeeperBridge.dll"
 
-# The Apple Silicon preloader (see tools/prepatch/README.md). An empty
-# packageSources list keeps restore offline; the tool needs no packages.
+# The Apple Silicon preloader (see tools/prepatch/README.md). Compiled with
+# the same csc as the plugin, against the installed .NET runtime itself, so it
+# needs no SDK reference packs and no NuGet (Homebrew's dotnet has neither for
+# a project build offline).
 PATCHED="$TOOLS/BepInEx.Preloader.patched.dll"
-if [[ ! -f "$PATCHED" || "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" -nt "$PATCHED" ]]; then
-  # Target whatever .NET this machine's SDK is, so its own reference packs
-  # serve the build offline (Homebrew's dotnet ships only its own version's)
-  TFM="net$(dotnet --version | cut -d. -f1).0"
-  dotnet run --project "$HERE/tools/prepatch" -c Release --property:TargetFramework="$TFM" -- \
-    "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" "$PATCHED" "$REFS"
+if [[ ! -s "$PATCHED" || "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" -nt "$PATCHED" ]]; then
+  RT_LINE="$(dotnet --list-runtimes | grep '^Microsoft.NETCore.App ' | tail -1)"
+  RT_VER="$(echo "$RT_LINE" | awk '{print $2}')"
+  RT_DIR="$(echo "$RT_LINE" | sed -E 's/^[^[]*\[(.*)\]$/\1/')/$RT_VER"
+  PP="$TOOLS/prepatch"
+  mkdir -p "$PP"
+  pargs=()
+  for dll in "$RT_DIR"/*.dll; do pargs+=("-r:$dll"); done
+  dotnet "$CSC" -nologo -nostdlib -noconfig -target:exe -langversion:latest \
+    -nowarn:CS1701,CS1702 \
+    -out:"$PP/prepatch.dll" \
+    "${pargs[@]}" -r:"$TOOLS/bepinex/BepInEx/core/Mono.Cecil.dll" \
+    "$HERE"/tools/prepatch/Program.cs
+  cp "$TOOLS/bepinex/BepInEx/core/Mono.Cecil.dll" "$PP/"
+  cat > "$PP/prepatch.runtimeconfig.json" <<JSON
+{ "runtimeOptions": { "tfm": "net${RT_VER%%.*}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "$RT_VER" } } }
+JSON
+  dotnet "$PP/prepatch.dll" "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" "$PATCHED" "$REFS" || { rm -f "$PATCHED"; exit 1; }
 fi
 echo "Built $PATCHED"

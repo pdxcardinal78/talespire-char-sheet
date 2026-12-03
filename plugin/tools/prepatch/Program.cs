@@ -1,5 +1,8 @@
 // Make BepInEx's HarmonyInteropFix.Apply a no-op, since its runtime detour
 // crashes on Apple Silicon and nothing we load needs it
+using System;
+using System.IO;
+using System.Linq;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
