@@ -120,6 +120,11 @@ Start TaleSpire with the bridge (Steam must be running):
 
   cd "$TS_DIR" && ./run_bepinex.sh
 
+Or have Steam's Play button do it: TaleSpire > Properties > General >
+Launch Options, paste:
+
+  "$TS_DIR/run_bepinex.sh" %command%
+
 Then check the log for the bridge's "loaded" line:
 
   tail -f "$TS_DIR/BepInEx/LogOutput.log"

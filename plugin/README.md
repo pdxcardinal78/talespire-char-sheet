@@ -201,11 +201,16 @@ cd ~/Library/Application\ Support/Steam/steamapps/common/TaleSpire && ./run_bepi
 
 Steam must be running. Launching TaleSpire normally (Steam's Play button, the
 Dock) is always plain, unmodded TaleSpire; BepInEx only loads through
-`run_bepinex.sh`. To make Steam's Play button use it, set Launch Options to:
+`run_bepinex.sh`. To make Steam's Play button use it, set Launch Options to
+the line `install-mac.sh` prints at the end, which is this with your own user
+name (`echo $HOME` shows it):
 
 ```
-"/Users/ryanj/Library/Application Support/Steam/steamapps/common/TaleSpire/run_bepinex.sh" %command%
+"/Users/<you>/Library/Application Support/Steam/steamapps/common/TaleSpire/run_bepinex.sh" %command%
 ```
+
+"No such file or directory" from Steam means the path is wrong (another user
+name, another Steam library) or BepInEx isn't installed on this Mac yet.
 
 Remove everything with `./plugin/install-mac.sh --uninstall`.
 
