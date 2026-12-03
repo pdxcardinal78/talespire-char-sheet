@@ -28,7 +28,7 @@ namespace Spirekeeper.Bridge
     {
         public const string Guid = "net.spirekeeper.bridge";
         public const string Name = "Spirekeeper Bridge";
-        public const string Version = "0.7.1";
+        public const string Version = "0.8.0";
         public const int Port = 47817;
 
         internal static ManualLogSource Log;
@@ -199,7 +199,9 @@ namespace Spirekeeper.Bridge
             if (req.HasEntityBody)
                 using (var r = new StreamReader(req.InputStream, Encoding.UTF8)) body = r.ReadToEnd();
 
-            BridgePlugin.Log.LogInfo($"{req.HttpMethod} {req.Url.PathAndQuery}");
+            // Reads come every few seconds (mode, initiative); logging each one
+            // only grows the log. Writes are rare and worth a line.
+            if (req.HttpMethod != "GET") BridgePlugin.Log.LogInfo($"{req.HttpMethod} {req.Url.PathAndQuery}");
 
             // A D&D Beyond fetch waits seconds on the network. It runs on a pool
             // thread so the listener keeps answering pings and board requests.
