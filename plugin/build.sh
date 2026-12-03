@@ -63,7 +63,10 @@ echo "Built $OUT/SpirekeeperBridge.dll"
 # packageSources list keeps restore offline; the tool needs no packages.
 PATCHED="$TOOLS/BepInEx.Preloader.patched.dll"
 if [[ ! -f "$PATCHED" || "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" -nt "$PATCHED" ]]; then
-  dotnet run --project "$HERE/tools/prepatch" -c Release -- \
+  # Target whatever .NET this machine's SDK is, so its own reference packs
+  # serve the build offline (Homebrew's dotnet ships only its own version's)
+  TFM="net$(dotnet --version | cut -d. -f1).0"
+  dotnet run --project "$HERE/tools/prepatch" -c Release --property:TargetFramework="$TFM" -- \
     "$TOOLS/bepinex/BepInEx/core/BepInEx.Preloader.dll" "$PATCHED" "$REFS"
 fi
 echo "Built $PATCHED"
