@@ -325,9 +325,26 @@ const GM = (() => {
       .join(" · ");
   }
 
+
+  /**
+   * A redraw while a dropdown is open closes it and rebuilds its options under
+   * the pointer, which reads as the list flashing. While a <select> in here
+   * has focus the redraw waits, and runs once when it loses focus.
+   */
+  function heldByOpenPicker(host, redraw) {
+    const a = document.activeElement;
+    if (!a || a.tagName !== "SELECT" || !host.contains(a)) return false;
+    if (!a.dataset.redrawHeld) {
+      a.dataset.redrawHeld = "1";
+      a.addEventListener("blur", () => setTimeout(redraw, 0), { once: true });
+    }
+    return true;
+  }
+
   function render() {
     const host = deps.container;
     if (!host) return;
+    if (heldByOpenPicker(host, render)) return;
     if (deps.meta) deps.meta.textContent = summary();
     host.replaceChildren();
 

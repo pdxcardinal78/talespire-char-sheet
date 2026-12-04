@@ -4590,8 +4590,18 @@ const App = (() => {
       box.appendChild(chip);
     }
 
-    // Keep the picker to conditions not already applied.
+    // Keep the picker to conditions not already applied. Not while it's open:
+    // rebuilding its options under the pointer makes the list flash.
     const pick = $("condition-pick");
+    if (document.activeElement === pick) {
+      if (!pick.dataset.redrawHeld) {
+        pick.dataset.redrawHeld = "1";
+        pick.addEventListener("blur", () => { delete pick.dataset.redrawHeld; if (state.sheet) renderConditions(); }, { once: true });
+      }
+      renderConditionEffects();
+      renderConditionPreview();
+      return;
+    }
     const current = new Set(play.conditions.map((c) => c.name));
     pick.replaceChildren();
     const label = document.createElement("option");
