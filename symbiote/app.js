@@ -105,6 +105,7 @@ const App = (() => {
 
       // Reopen whatever was open last, if it still exists.
       refreshInitiative();
+      startTurnWatch();
 
       // The "sheetbridge" keys predate the rename and are kept on purpose —
       // changing them would orphan every imported character and saved encounter.
@@ -380,11 +381,20 @@ const App = (() => {
     refreshBoardHp();
     refreshInitiative();
 
-    // `initiativeUpdated` fires when the turn moves or the queue is edited — not
-    // reliably when initiative first starts. Polling while this view is open
-    // means the order appears whether or not an event came.
-    clearInterval(initiativePoll);
-    initiativePoll = setInterval(pollTurns, 3000);
+  }
+
+  /**
+   * Turns are watched the whole time the panel is open, not just while Fights
+   * shows: a player's sheet never opens Fights, and leaned on TaleSpire's
+   * `initiativeUpdated` event alone, which doesn't always come. Every 3 seconds
+   * in a fight; pollTurns itself backs off to every 6 when there's none.
+   */
+  function startTurnWatch() {
+    if (initiativePoll) return;
+    initiativePoll = setInterval(() => {
+      if (document.hidden) return;
+      pollTurns().catch((e) => console.warn("[Spirekeeper] turn poll", e));
+    }, 3000);
   }
 
   // --- adventures: folders of encounters ------------------------------------
@@ -597,10 +607,15 @@ const App = (() => {
     refreshBoardHp();
   }
 
+  // A mini moving fires creature events too; Fights only redraws when the
+  // board's hit points or statuses for this fight actually changed
+  let boardDrawnSig = null;
   async function refreshBoardHp() {
     const backfilled = await Encounters.readBoard();
+    const sig = Encounters.boardSig();
     if (backfilled) await saveCurrentEncounter();
-    else Encounters.render();
+    else if (sig !== boardDrawnSig) Encounters.render();
+    boardDrawnSig = sig;
     syncMonsterBloodied();
   }
 
@@ -901,18 +916,18 @@ const App = (() => {
     const dmg = damageAmount(raw);
     if (dmg != null && row.temp > 0) {
       const next = Vitals.takeDamage({ hp: row.hp, temp: row.temp }, dmg);
-      if (!(await writeVitals(rowVitals(row), { hp: next.hp, temp: next.temp }, row.name))) return GM.render();
+      if (!(await writeVitals(rowVitals(row), { hp: next.hp, temp: next.temp }, row.name))) return GM.render({ force: true });
       return;
     }
     const parsed = parseHpInput(raw, row.hp);
-    if (parsed.empty) return GM.render();
+    if (parsed.empty) return GM.render({ force: true });
     if (parsed.error) {
-      GM.render();
+      GM.render({ force: true });
       return toast(parsed.error, true);
     }
     const r = await Bridge.setHp(row.id, parsed.next, row.hpMax);
     if (!r.ok) {
-      GM.render();
+      GM.render({ force: true });
       return toast(`Couldn't set ${row.name}'s HP on the board (${r.error}).`, true);
     }
     // TaleSpire's change event refreshes the row with the board's own value
@@ -922,7 +937,7 @@ const App = (() => {
   async function setPartyTemp(row, raw) {
     const n = Number(String(raw ?? "").trim() || "0");
     if (!Number.isFinite(n) || n < 0) {
-      GM.render();
+      GM.render({ force: true });
       return toast("Temp HP must be 0 or more.", true);
     }
     await writeVitals(rowVitals(row), { temp: Math.round(n) }, row.name);
@@ -1273,10 +1288,6 @@ const App = (() => {
   const VIEWS = ["import", "sheet", "party", "encounters"];
   let currentView = "import";
   function showView(name) {
-    if (currentView === "encounters" && name !== "encounters") {
-      clearInterval(initiativePoll);
-      initiativePoll = null;
-    }
     for (const v of VIEWS) $(`${v}-view`).classList.toggle("hidden", v !== name);
     currentView = name;
     try { localStorage.setItem("sheetbridge:view", name); } catch {}
@@ -1728,7 +1739,10 @@ const App = (() => {
     turnSeen = next;
     if (play) {
       play.turn = { ...(play.turn || {}), seen: next };
-      if (combatOver) play.turn.mine = null;
+      if (combatOver) {
+        play.turn.mine = null;
+        play.turn.rolled = false;
+      }
       if (boundaries.length) {
         // Synchronous bookkeeping first, so an overlapping poll sees the new turn
         runBoundaries(boundaries).catch((e) => console.error("[Spirekeeper] turn", e));
@@ -2001,7 +2015,13 @@ const App = (() => {
     // A fight in progress you haven't rolled for: say so, and make INIT obvious
     const fighting = inInit && turnQueue.activeItemIndex >= 0;
     if (!inInit) state.initRolled = false;
-    const needsRoll = Boolean(state.sheet) && fighting && !state.initRolled;
+    // Initiative is rolled once, at the start: the prompt is for round 1 until
+    // you've rolled or your place in the order has come round. Kept on the
+    // sheet, so a reload mid-fight doesn't ask again.
+    const rolled = state.initRolled || Boolean(state.sheet?.play?.turn?.rolled);
+    const meIdx = inInit ? turnQueue.items.findIndex((i) => i.id === myQueueId(turnQueue)) : -1;
+    const turnPassed = meIdx >= 0 && turnQueue.activeItemIndex > meIdx;
+    const needsRoll = Boolean(state.sheet) && fighting && !rolled && (turnSeen?.round || 1) <= 1 && !turnPassed;
     $("init-prompt").classList.toggle("hidden", !needsRoll);
     $("dying-card")?.classList.toggle("is-turn", isMyTurn() && state.sheet?.play?.hp?.current <= 0);
     $("roll-initiative").classList.toggle("needs-roll", needsRoll);
@@ -4839,6 +4859,10 @@ const App = (() => {
   async function rollInitiative(mode) {
     const s = state.sheet;
     state.initRolled = true;
+    if (state.sheet?.play) {
+      state.sheet.play.turn = { ...(state.sheet.play.turn || {}), rolled: true };
+      savePlay();
+    }
     renderCombatCard();
     if (!state.creatureId) toast("Rolling to chat only. Link your mini (under your name) to put initiative in TaleSpire's turn order.", true);
     // Vigilant Blessing: advantage on this roll, then it's spent
@@ -5046,7 +5070,7 @@ const App = (() => {
       return;
     }
     const idle = !lastQueue?.items?.length || !(lastQueue.activeItemIndex >= 0);
-    if (idle && Date.now() - lastPollAt < 15000) return;
+    if (idle && Date.now() - lastPollAt < 6000) return;
     lastPollAt = Date.now();
     await refreshInitiative();
   }
@@ -5064,15 +5088,45 @@ const App = (() => {
       console.warn("[Spirekeeper] getQueue threw:", e.message);
     }
 
-    lastQueue = queue;
-    renderInitiative(queue);
-    Encounters.setQueue(queue);
+    // The GM's bridge reads whose turn it is straight from TaleSpire's
+    // initiative manager; where it and the symbiote API disagree, it wins
+    if (queue?.items?.length && Bridge.status.available) {
+      const b = await Bridge.initiative();
+      if (b?.current) {
+        const i = queue.items.findIndex((it) => it.id === b.current);
+        if (i >= 0 && i !== queue.activeItemIndex) queue = { ...queue, activeItemIndex: i };
+      }
+    }
+    acceptQueue(queue);
     return queue;
   }
 
+  /** One queue, from a poll or an event, to everything that shows turns. */
+  function acceptQueue(queue) {
+    lastQueue = queue;
+    renderInitiative(queue);
+    Encounters.setQueue(queue);
+  }
+
+  /**
+   * TaleSpire's initiativeUpdated event. Its payload has been seen both as the
+   * queue and as { queue }; anything else is taken as a nudge to read it fresh
+   * rather than as "initiative ended", which used to reset the round and bring
+   * the Roll initiative prompt back.
+   */
+  function onInitiativeEvent(payload) {
+    const q = payload?.queue ?? payload;
+    if (Array.isArray(q?.items) && Number.isInteger(q.activeItemIndex) && !Bridge.status.available) acceptQueue(q);
+    else refreshInitiative();
+  }
+
+  let initDrawnSig = null;
   function renderInitiative(queue) {
     onTurnQueue(queue);
     const el = $("init-queue");
+    const sig = JSON.stringify([queue?.activeItemIndex, (queue?.items || []).map((i) => i.id), turnSeen?.round, myQueueId(queue), Boolean(state.sheet?.play?.turn?.rolled)]);
+    if (sig === initDrawnSig) return;
+    initDrawnSig = sig;
 
     if (!queue || !queue.items?.length) {
       el.textContent = "Not in initiative";
@@ -7381,7 +7435,7 @@ const App = (() => {
       if (st.available && state.isGM) Statuses.loadCatalog();
       renderBridgeImport();
       Encounters.render();
-      GM.render();
+      GM.render({ force: true });
       if (st.available && st.canGm) toast("Bridge connected: HP edits now go onto the minis.");
     });
     $("party-refresh").onclick = () => GM.refresh();
@@ -7659,7 +7713,7 @@ const App = (() => {
     onTempGrant = wrap(onTempGrant, ({ temp, source }) => `${source || "an effect"}: ${temp} temp HP`);
   }
 
-  return { boot, wire, onCreatureEvent, onRollLanded, onRollRemoved: renderStaged, onPickingEnded, showParty, showBestiary, showEncounters, onForeignRoll: offerForeignRoll, onSelectionChanged, onTargetPicked, onInitiativeUpdated: renderInitiative, render, state };
+  return { boot, wire, onCreatureEvent, onRollLanded, onRollRemoved: renderStaged, onPickingEnded, showParty, showBestiary, showEncounters, onForeignRoll: offerForeignRoll, onSelectionChanged, onTargetPicked, onInitiativeUpdated: onInitiativeEvent, refreshInitiative, render, state };
 })();
 
 // ---------------------------------------------------------------------------
@@ -7704,10 +7758,7 @@ function onRulerEvent(event) {
 }
 
 function onInitiativeEvent(event) {
-  if (event.kind === "initiativeUpdated") {
-    App.onInitiativeUpdated(event.payload?.queue);
-    Encounters.setQueue(event.payload?.queue);
-  }
+  if (event.kind === "initiativeUpdated") App.onInitiativeUpdated(event.payload);
 }
 
 function onSyncMessage(event) {

@@ -341,10 +341,21 @@ const GM = (() => {
     return true;
   }
 
-  function render() {
+  // The last thing drawn, so a refresh that found nothing new costs nothing
+  let drawnSig = null;
+
+  function render({ force = false } = {}) {
     const host = deps.container;
     if (!host) return;
     if (heldByOpenPicker(host, render)) return;
+    // Party isn't showing: draw when it next is
+    if (!host.offsetParent) {
+      drawnSig = null;
+      return;
+    }
+    const sig = JSON.stringify([rows, deps.canWrite?.(), deps.conditionNames?.()]);
+    if (!force && sig === drawnSig && host.childElementCount) return;
+    drawnSig = sig;
     if (deps.meta) deps.meta.textContent = summary();
     host.replaceChildren();
 

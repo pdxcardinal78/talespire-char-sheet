@@ -193,6 +193,11 @@ const Encounters = (() => {
     return changed;
   }
 
+  /** What the board says about this fight's minis, to tell whether a redraw is due. */
+  function boardSig() {
+    return JSON.stringify([...(boardHp || new Map())].map(([id, b]) => [id, b.value, b.max, b.temp, (b.conditions || []).join(",")]));
+  }
+
   // The turn order is polled every few seconds; redraw only when it changed,
   // or typing in the fight (a search, an HP box) is interrupted for nothing
   let queueSig = null;
@@ -714,6 +719,8 @@ const Encounters = (() => {
    * the pointer, which reads as the list flashing. While a <select> in here
    * has focus the redraw waits, and runs once when it loses focus.
    */
+  let dirty = false;
+
   function heldByOpenPicker(host, redraw) {
     const a = document.activeElement;
     if (!a || a.tagName !== "SELECT" || !host.contains(a)) return false;
@@ -728,6 +735,12 @@ const Encounters = (() => {
     const host = deps.detail;
     if (!host) return;
     if (heldByOpenPicker(host, render)) return;
+    // Nothing to draw while Fights isn't showing; the next showing draws it
+    if (!host.offsetParent && !deps.alwaysDraw) {
+      dirty = true;
+      return;
+    }
+    dirty = false;
     // Moving an element drops its focus, so remember where the cursor was in
     // the parts that survive a redraw (the monster search, a stat block form)
     const active = document.activeElement;
@@ -813,7 +826,7 @@ const Encounters = (() => {
 
   return {
     shortId, configure, addMonster, removeCombatant, hpFor, applyDamage, noteBoardHp, isWatching,
-    readBoard, setQueue, turnOrder, renderList, render, setCurrent, expand, conditionsOf,
+    readBoard, boardSig, setQueue, turnOrder, renderList, render, setCurrent, expand, conditionsOf,
     get expanded() { return expanded; },
     select, selected, offerDamage, dismissDamage,
     get current() { return current; },

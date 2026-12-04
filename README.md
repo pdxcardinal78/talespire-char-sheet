@@ -1399,6 +1399,22 @@ mini, with Dash, −5 / +5 and reset). Any monster can take *Shield +5* (or any
 the bridge and an AC stat on its mini, the AC change goes onto the mini, so
 players' attack rolls see it, and comes off again.
 
+## Following turns
+
+Every panel watches TaleSpire's turn order the whole time it's open, not just
+while Fights is showing: every 3 seconds in a fight, every 6 otherwise, and at
+once when TaleSpire reports a change. With the bridge, whose turn it is comes
+from TaleSpire's initiative manager itself. An initiative event the panel
+can't read is taken as a nudge to look again, never as "initiative ended".
+
+The *Roll initiative* prompt is for round 1: it shows until you roll (kept on
+the sheet, so a reload doesn't ask again) or your place in the order has come
+round, and goes when the fight ends.
+
+To stay light, Party and Fights don't redraw while they're hidden or when a
+refresh found nothing new, and a linked mini moving only redraws Fights when
+its hit points or statuses changed.
+
 ## Initiative into TaleSpire
 
 TaleSpire's initiative is an order with no numbers. With the bridge (plugin
